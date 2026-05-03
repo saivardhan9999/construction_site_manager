@@ -1,0 +1,288 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>PPE Detection</title>
+    <style>
+      :root { --bg:#0b1220; --card:#121a2b; --text:#e8eefc; --muted:#a9b7d6; --accent:#4f8cff; --border:#223055; --danger:#ff6b6b; }
+      * { box-sizing: border-box; }
+      body { margin:0; font-family: system-ui, -apple-system, Segoe UI, Roboto, Arial, sans-serif; background: radial-gradient(1200px 600px at 30% 10%, #132042 0%, var(--bg) 55%); color:var(--text); }
+      .wrap { max-width: 980px; margin: 0 auto; padding: 28px 18px 48px; }
+      .card { background: rgba(18,26,43,.9); border: 1px solid var(--border); border-radius: 14px; padding: 18px; box-shadow: 0 10px 30px rgba(0,0,0,.25); }
+      h1 { font-size: 20px; margin: 0 0 6px; letter-spacing: .3px; }
+      .sub { color: var(--muted); margin: 0 0 14px; font-size: 13px; }
+      .grid { display: grid; grid-template-columns: 1fr; gap: 14px; }
+      @media (min-width: 900px) { .grid { grid-template-columns: 380px 1fr; } }
+      .row { display:flex; gap:10px; flex-wrap: wrap; align-items: center; }
+      .langAudioRow { display:flex; gap:8px; flex-wrap: wrap; margin-top: 8px; }
+      input[type="file"] { width:100%; }
+      button { border: 1px solid var(--border); background: #172243; color: var(--text); padding: 10px 12px; border-radius: 10px; cursor: pointer; font-weight: 600; }
+      button.primary { background: linear-gradient(180deg, #2e67ff 0%, #1b49c7 100%); border-color: #315fe0; }
+      button:disabled { opacity: .6; cursor: not-allowed; }
+      .drop { border: 1px dashed #35528d; border-radius: 14px; padding: 16px; text-align: center; color: var(--muted); background: rgba(12,18,34,.55); }
+      .drop.drag { border-color: var(--accent); color: var(--text); }
+      .status { font-size: 13px; color: var(--muted); min-height: 18px; }
+      .error { color: var(--danger); }
+      .pill { display:inline-block; padding: 6px 10px; border-radius: 999px; border:1px solid var(--border); background: rgba(23,34,67,.65); color: var(--text); font-size: 12px; }
+      .pill.bad { border-color: rgba(255,107,107,.5); background: rgba(255,107,107,.12); }
+      .pill.good { border-color: rgba(79,140,255,.55); background: rgba(79,140,255,.12); }
+      .imgbox { border:1px solid var(--border); border-radius: 14px; overflow: hidden; background: rgba(12,18,34,.55); }
+      .imgbox img { display:block; width:100%; height:auto; }
+      video, canvas { width:100%; border-radius: 14px; border:1px solid var(--border); background: rgba(12,18,34,.55); }
+      .sectionTitle { font-size: 13px; color: var(--muted); margin: 10px 0 8px; }
+      .list { display:flex; flex-wrap: wrap; gap: 8px; }
+      .footer { margin-top: 10px; font-size: 12px; color: var(--muted); }
+      a { color: var(--accent); text-decoration: none; }
+      code { color:#cfe0ff; }
+    </style>
+  </head>
+  <body>
+    <div class="wrap">
+      <div class="card">
+        <h1>PPE Detection (YOLOv8)</h1>
+        <p class="sub">Upload, drag & drop, or capture from webcam. Detects: <code>helmet, gloves, vest, boots, goggles</code>.</p>
+
+        {% if model_error %}
+          <p class="status error"><b>Model error:</b> {{ model_error }}</p>
+          <p class="footer">Place your model file in the project folder (e.g. <code>best (2).pt</code>) or set <code>MODEL_PATH</code>.</p>
+        {% endif %}
+
+        <div class="grid">
+          <div>
+            <div class="sectionTitle">Image input</div>
+
+            <div class="row">
+              <input id="file" type="file" accept="image/*" />
+              <button id="run" class="primary">Run Detection</button>
+            </div>
+
+            <div id="drop" class="drop" style="margin-top:10px;">
+              Drag & drop an image here
+            </div>
+
+            <div class="sectionTitle">Webcam</div>
+            <div class="row">
+              <button id="startCam">Start Camera</button>
+              <button id="capture" class="primary" disabled>Capture & Detect</button>
+            </div>
+            <video id="video" playsinline autoplay muted style="margin-top:10px; display:none;"></video>
+            <canvas id="canvas" style="margin-top:10px; display:none;"></canvas>
+
+            <p id="status" class="status"></p>
+            <div class="row">
+              <button id="playAudio" disabled>Play Audio</button>
+            </div>
+            <div id="langAudioButtons" class="langAudioRow"></div>
+          </div>
+
+          <div>
+            <div class="sectionTitle">Result</div>
+            <div class="imgbox">
+              <img id="resultImg" alt="Processed result will appear here" style="display:none;" />
+              <div id="placeholder" style="padding:18px; color:var(--muted);">No result yet.</div>
+            </div>
+
+            <div class="sectionTitle">Detected PPE</div>
+            <div id="detected" class="list"></div>
+
+            <div class="sectionTitle">Missing PPE</div>
+            <div id="missing" class="list"></div>
+
+            <div class="sectionTitle">Warning text</div>
+            <div id="warning" class="pill" style="display:inline-block;">—</div>
+          </div>
+        </div>
+
+        <div class="footer">
+          Runs locally with <code>python app.py</code>.
+        </div>
+      </div>
+    </div>
+
+    <script>
+      const REQUIRED = ["helmet","gloves","vest","boots","goggles"];
+      const fileEl = document.getElementById("file");
+      const runBtn = document.getElementById("run");
+      const dropEl = document.getElementById("drop");
+      const statusEl = document.getElementById("status");
+      const resultImg = document.getElementById("resultImg");
+      const placeholder = document.getElementById("placeholder");
+      const detectedEl = document.getElementById("detected");
+      const missingEl = document.getElementById("missing");
+      const warningEl = document.getElementById("warning");
+      const playBtn = document.getElementById("playAudio");
+      const langAudioButtons = document.getElementById("langAudioButtons");
+
+      const startCamBtn = document.getElementById("startCam");
+      const captureBtn = document.getElementById("capture");
+      const video = document.getElementById("video");
+      const canvas = document.getElementById("canvas");
+      let stream = null;
+      let audioUrl = null;
+      let warningTexts = {};
+      let audioUrls = {};
+      const LANGUAGE_LABELS = { en: "English", ta: "Tamil", te: "Telugu", ml: "Malayalam", kn: "Kannada" };
+
+      function setStatus(msg, isError=false) {
+        statusEl.textContent = msg || "";
+        statusEl.classList.toggle("error", !!isError);
+      }
+
+      function pill(text, cls) {
+        const s = document.createElement("span");
+        s.className = "pill " + (cls || "");
+        s.textContent = text;
+        return s;
+      }
+
+      function renderLists(detected, missing) {
+        detectedEl.innerHTML = "";
+        missingEl.innerHTML = "";
+
+        const det = (detected || []).map(x => String(x).toLowerCase());
+        const mis = (missing || []).map(x => String(x).toLowerCase());
+
+        (det.length ? det : []).forEach(x => detectedEl.appendChild(pill(x, "good")));
+        if (!det.length) detectedEl.appendChild(pill("none", ""));
+
+        (mis.length ? mis : []).forEach(x => missingEl.appendChild(pill(x, "bad")));
+        if (!mis.length) missingEl.appendChild(pill("none", "good"));
+      }
+
+      function renderLanguageAudioButtons() {
+        langAudioButtons.innerHTML = "";
+        const entries = Object.entries(audioUrls || {});
+        if (!entries.length) return;
+
+        entries.forEach(([code, url]) => {
+          if (!url) return;
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.textContent = `Play ${LANGUAGE_LABELS[code] || code.toUpperCase()}`;
+          btn.addEventListener("click", () => {
+            warningEl.textContent = warningTexts[code] || warningTexts.en || "—";
+            const a = new Audio(url + "?t=" + Date.now());
+            a.play().catch(() => setStatus("Audio playback failed (browser blocked it). Try clicking again.", true));
+          });
+          langAudioButtons.appendChild(btn);
+        });
+      }
+
+      async function sendFile(file) {
+        const fd = new FormData();
+        fd.append("image", file, file.name || "image.jpg");
+
+        setStatus("Running detection...");
+        runBtn.disabled = true;
+        captureBtn.disabled = true;
+        playBtn.disabled = true;
+        audioUrl = null;
+        warningTexts = {};
+        audioUrls = {};
+
+        try {
+          const res = await fetch("/detect", { method: "POST", body: fd });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok || !data.ok) {
+            throw new Error(data.error || "Detection failed.");
+          }
+
+          // Bust cache for repeated runs that overwrite warning.mp3
+          const ts = Date.now();
+          resultImg.src = data.processed_image_url + "?t=" + ts;
+          resultImg.style.display = "block";
+          placeholder.style.display = "none";
+
+          renderLists(data.detected, data.missing);
+          warningTexts = data.warning_texts || { en: (data.warning_text || "—") };
+          audioUrls = data.audio_urls || { en: data.audio_url };
+          warningEl.textContent = warningTexts.en || data.warning_text || "—";
+          audioUrl = (audioUrls.en || null)
+            ? (audioUrls.en + "?t=" + ts)
+            : null;
+          playBtn.disabled = !audioUrl;
+          renderLanguageAudioButtons();
+
+          setStatus("Done.");
+        } catch (e) {
+          setStatus(e.message || String(e), true);
+        } finally {
+          runBtn.disabled = false;
+          if (stream) captureBtn.disabled = false;
+        }
+      }
+
+      runBtn.addEventListener("click", () => {
+        const f = fileEl.files && fileEl.files[0];
+        if (!f) return setStatus("No file selected.", true);
+        sendFile(f);
+      });
+
+      dropEl.addEventListener("dragover", (e) => {
+        e.preventDefault();
+        dropEl.classList.add("drag");
+      });
+      dropEl.addEventListener("dragleave", () => dropEl.classList.remove("drag"));
+      dropEl.addEventListener("drop", (e) => {
+        e.preventDefault();
+        dropEl.classList.remove("drag");
+        const f = e.dataTransfer.files && e.dataTransfer.files[0];
+        if (!f) return;
+        fileEl.files = e.dataTransfer.files;
+        sendFile(f);
+      });
+
+      startCamBtn.addEventListener("click", async () => {
+        try {
+          if (stream) {
+            stream.getTracks().forEach(t => t.stop());
+            stream = null;
+            video.style.display = "none";
+            canvas.style.display = "none";
+            captureBtn.disabled = true;
+            startCamBtn.textContent = "Start Camera";
+            return;
+          }
+
+          stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "user" }, audio: false });
+          video.srcObject = stream;
+          video.style.display = "block";
+          canvas.style.display = "none";
+          captureBtn.disabled = false;
+          startCamBtn.textContent = "Stop Camera";
+          setStatus("");
+        } catch (e) {
+          setStatus("Webcam error: " + (e.message || e), true);
+        }
+      });
+
+      captureBtn.addEventListener("click", async () => {
+        if (!stream) return;
+        const w = video.videoWidth || 640;
+        const h = video.videoHeight || 480;
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext("2d");
+        ctx.drawImage(video, 0, 0, w, h);
+        canvas.style.display = "block";
+
+        const blob = await new Promise(resolve => canvas.toBlob(resolve, "image/jpeg", 0.92));
+        if (!blob) return setStatus("Failed to capture image.", true);
+        const file = new File([blob], "webcam.jpg", { type: "image/jpeg" });
+        sendFile(file);
+      });
+
+      playBtn.addEventListener("click", () => {
+        if (!audioUrl) return;
+        const a = new Audio(audioUrl);
+        a.play().catch(() => setStatus("Audio playback failed (browser blocked it). Try clicking again.", true));
+      });
+
+      // Initial state
+      renderLists([], []);
+      REQUIRED.forEach(() => {});
+    </script>
+  </body>
+</html>
+
